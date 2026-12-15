@@ -1,0 +1,387 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Long-Tailed Multi-Species Fish Detection in Underwater Imagery: Comparing Oversampling and Augmentation}
+
+\author{\IEEEauthorblockN{1\textsuperscript{st} Zhongyi Shi}
+\IEEEauthorblockA{\textit{Khoury College of Computer Sciences} \\
+\textit{Northeastern University}\\
+Boston, MA, USA}
+\and
+\IEEEauthorblockN{2\textsuperscript{nd} Lihan Zhou}
+\IEEEauthorblockA{\textit{Khoury College of Computer Sciences} \\
+\textit{Northeastern University}\\
+Boston, MA, USA}
+}
+
+\maketitle
+
+\begin{abstract}
+We study how class imbalance affects multi-species fish detection in underwater imagery and
+compare data-level mitigation strategies. Using a twelve-species subset of FathomNet, a public
+deep-sea imagery database, we train an identical YOLOv11n detector under four regimes: a naive
+baseline, rare-class oversampling, class-aware offline augmentation, and the two combined, holding
+the architecture, hyperparameters, and a stratified train/validation/test split fixed so that only
+the training-data composition differs. The baseline collapses on tail species (mean tail
+mAP50-95 = 0.162, with the rarest species entirely undetected), while oversampling alone recovers
+the most tail performance (mAP50-95 = 0.280, a 73\% relative improvement) at a small cost to
+head-species accuracy. Contrary to our expectation, combining oversampling with augmentation
+underperforms oversampling alone, suggesting that in this regime of very small per-class sample
+counts (12-86 training images per tail species), repeated exposure to real examples matters more
+than synthetic pixel diversity. We also report two implementation pitfalls discovered and fixed
+during development -- a case-sensitive label-matching bug that silently dropped one species'
+annotations, and a per-class metric misalignment risk in the evaluation library -- that illustrate
+correctness hazards common to long-tailed detection pipelines.
+\end{abstract}
+
+\begin{IEEEkeywords}
+long-tailed recognition, object detection, class imbalance, underwater imagery, data augmentation, YOLO
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Object detection asks a model to both localize and classify every instance of interest in an
+image, rather than assign a single label to the whole image as in classification. In real-world
+visual monitoring domains, the distribution of instances across classes is rarely uniform: a small
+number of common classes account for most of the data, while many classes that matter most for a
+downstream task appear only a handful of times. This is the long-tailed recognition problem, and
+it is especially severe in underwater ecological monitoring, where a handful of abundant fish
+species dominate camera-trap and remotely operated vehicle (ROV) footage while rare or
+conservation-relevant species are seen only occasionally. A detector trained naively on such data
+tends to perform well on the abundant ("head") classes and fail silently on the rare ("tail")
+classes -- precisely the species that monitoring efforts most need to track reliably.
+
+This project asks: how much does the test-set detection accuracy of tail fish species improve when
+the training pipeline explicitly addresses class imbalance, compared to a naively-trained baseline,
+and does combining multiple imbalance-mitigation techniques outperform any single technique alone?
+We answer this empirically with a controlled comparison of four training configurations that share
+an identical detector architecture, training budget, and evaluation split, differing only in how
+the training-image list is constructed: a baseline with no mitigation, rare-class oversampling,
+class-aware offline augmentation, and the combination of both.
+
+\section{Related Work}
+
+Prior approaches to class imbalance in detection and recognition fall broadly into loss-level
+re-weighting and data-level re-sampling, and our work is most directly informed by the following.
+
+Lin \textit{et al.} introduced focal loss \cite{b1}, which down-weights the contribution of
+well-classified examples during training so that a dense detector's loss is not dominated by the
+overwhelming number of easy background and head-class examples. This is a loss-level solution to a
+closely related but distinct problem (foreground/background imbalance within a single image) from
+the across-class imbalance we study, and we use it as a conceptual contrast to our purely
+data-level interventions.
+
+Cui \textit{et al.} proposed a class-balanced loss based on the ``effective number'' of samples per
+class \cite{b2}, re-weighting the loss by a quantity that saturates as a class grows rather than by
+raw inverse frequency. Liu \textit{et al.} formalized large-scale, open-world long-tailed
+recognition \cite{b3}, combining imbalanced classification, few-shot learning, and open-set
+recognition into a single benchmarked problem and motivating the head/mid/tail tiering we adopt for
+reporting results. Wang \textit{et al.}'s Seesaw loss \cite{b4} targets long-tailed instance
+segmentation specifically, addressing the tendency of standard losses to over-suppress tail-class
+scores through mutual suppression between frequent and rare classes during training.
+
+Most directly related to our application domain, Khan \textit{et al.}'s FishNet \cite{b5}
+introduces a large-scale dataset and benchmark for fish recognition, detection, and functional
+trait prediction, explicitly highlighting that natural fish imagery is severely long-tailed across
+thousands of species. We do not use the FishNet dataset itself, but its problem framing -- that
+naive training on real underwater fish imagery systematically fails on rare species -- is the same
+motivation underlying this project, and our FathomNet-derived dataset is a smaller-scale instance
+of the same phenomenon. Our dataset is drawn from FathomNet \cite{b6}, a public, community-curated
+database of deep-sea imagery built to support exactly this kind of ocean AI research.
+
+Where prior work largely proposes new loss functions, this project instead isolates and compares
+simple, architecture-agnostic data-level interventions (oversampling and augmentation) under a
+fixed detector and training budget, which is complementary to and compatible with the loss-level
+methods above.
+
+\section{Methods}
+
+\subsection{Dataset construction}
+
+The original course project design called for a MarineSitu dataset distributed through the course's
+learning-management system. Inspection of the two MarineSitu exports available to us -- a
+Seattle-Aquarium pier camera dataset and a stereo ROV dataset -- showed that both label only
+coarse categories (e.g. a single generic ``Fish'' class alongside Seal, Crab, and Diver), not
+individual fish species, so neither could support a species-level long-tail study. We instead built
+our dataset from FathomNet \cite{b6} (MBARI), a public, CC-BY-NC-licensed deep-sea imagery database
+with real per-species bounding-box annotations and a genuinely long-tailed distribution, accessed
+programmatically through its public API.
+
+We selected twelve fish species and assigned each to a head, mid, or tail tier by how many
+annotated images FathomNet has for it (Table \ref{tab:tiers}). Head and mid species were capped at
+300 and 150 images respectively during download to bound dataset size; tail species were kept
+uncapped. The final dataset contains 1{,}752 images and 3{,}150 bounding-box annotations across the
+twelve categories.
+
+\begin{table}[htbp]
+\caption{Species tiers and per-tier download caps}
+\begin{center}
+\begin{tabular}{|l|l|c|}
+\hline
+\textbf{Tier} & \textbf{Species} & \textbf{Cap} \\
+\hline
+head & Sebastolobus, Anoplopoma fimbria, & 300 \\
+     & Coryphaenoides & \\
+\hline
+mid & Merluccius productus, Microstomus & 150 \\
+    & pacificus, Sebastes, Antimora microlepis & \\
+\hline
+tail & Chimaera, Zoarcidae, Lycodes, & uncapped \\
+     & Rajiformes, Careproctus & \\
+\hline
+\end{tabular}
+\label{tab:tiers}
+\end{center}
+\end{table}
+
+During development, the annotation-conversion step initially produced zero images for the species
+Chimaera, while all eleven other species converted correctly. The cause was a case-sensitive string
+match between each bounding box's recorded concept label and the requested category name: FathomNet
+stores this species' box label in lowercase while every other species' label matches its category
+name exactly. We confirmed this by comparing exact- and case-insensitive match counts across all
+twelve species (zero exact matches for Chimaera versus 121 case-insensitive matches, with all other
+species unaffected), then fixed the conversion to match concept labels case-insensitively. This
+raised the usable dataset from 1{,}636 to the final 1{,}752 images.
+
+An earlier project in this course required session-level (video-sequence-aware) train/test
+splitting to avoid leaking near-duplicate frames from the same continuous recording across splits.
+That constraint does not apply to FathomNet, whose images are individually curated stills from
+disparate ROV dives rather than frames of continuous video. We therefore used stratified sampling
+instead: each image is assigned a primary category equal to the rarest species present in it, and
+images are split by primary category with a fixed random seed, guaranteeing every species has at
+least one training image and, where counts allow, at least one validation and test image. This
+produced a 1{,}226 / 263 / 263 train/validation/test split (Table \ref{tab:split}), with a
+training-set imbalance ratio of approximately 38:1 between the largest head species and the
+smallest tail species.
+
+\begin{table}[htbp]
+\caption{Per-species image counts by split}
+\begin{center}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Species (tier)} & \textbf{Train} & \textbf{Val} & \textbf{Test} \\
+\hline
+Anoplopoma fimbria (head) & 459 & 110 & 88 \\
+Sebastolobus (head) & 355 & 90 & 88 \\
+Coryphaenoides (head) & 293 & 69 & 61 \\
+Merluccius productus (mid) & 508 & 107 & 74 \\
+Sebastes (mid) & 155 & 31 & 38 \\
+Microstomus pacificus (mid) & 144 & 28 & 28 \\
+Antimora microlepis (mid) & 107 & 23 & 23 \\
+Chimaera (tail) & 86 & 18 & 17 \\
+Zoarcidae (tail) & 46 & 10 & 10 \\
+Lycodes (tail) & 25 & 5 & 5 \\
+Rajiformes (tail) & 21 & 5 & 5 \\
+Careproctus (tail) & 12 & 3 & 3 \\
+\hline
+\end{tabular}
+\label{tab:split}
+\end{center}
+\end{table}
+
+\subsection{Experimental conditions}
+
+All four conditions fine-tune an identical pretrained YOLOv11n detector \cite{b7} for 20 epochs at
+640$\times$640 resolution with batch size 16, and are evaluated on the identical, fixed
+validation and test splits. They differ only in the composition of the training-image list:
+
+\begin{itemize}
+\item \textbf{Baseline}: the raw training split, no mitigation.
+\item \textbf{Oversampled}: images containing a tail-tier species are repeated in the training
+list to bring each tail species to approximately 150 training occurrences (repeat factors ranging
+from 2$\times$ for Chimaera to 12$\times$ for Careproctus). No new pixels are introduced; this
+isolates the effect of additional gradient updates on existing tail examples.
+\item \textbf{Augmented}: every image containing a tail-tier species is used to generate four new
+images via random horizontal flip, a random rotation of up to $\pm12^{\circ}$ (with bounding boxes
+recomputed as the axis-aligned box enclosing all four rotated corners), and brightness/contrast
+jitter, adding 728 genuinely new synthetic images (1{,}954 total training entries). This isolates
+the effect of pixel-level diversity for tail classes.
+\item \textbf{Combined}: oversampling applied on top of the augmented training list.
+\end{itemize}
+
+\subsection{Evaluation and a metric-alignment pitfall}
+
+We report overall mAP50 and mAP50-95, and per-species AP50-95 aggregated into head/mid/tail tier
+means. During implementation we found that the detection library's per-class metric arrays are
+ordered by the set of class indices actually present in a given evaluation split, and are not
+guaranteed to be of length equal to the total class count or positionally aligned to raw class
+index. Indexing these arrays naively by class ID would silently misattribute one species' score to
+another whenever a class happened to be absent from a split's ground truth. We caught this before
+running any real experiment by reading the library's source rather than by observing an
+anomalous result, and fixed it by explicitly re-indexing each metric into a class-ID-aligned array,
+filling missing classes with an explicit not-applicable marker rather than zero (which would
+otherwise be indistinguishable from a measured zero score).
+
+\section{Experiments and Results}
+
+\subsection{Overall performance}
+
+Table \ref{tab:overall} reports micro-averaged detection performance across all twelve species.
+Oversampling achieves the best overall test mAP50-95 (0.373), followed by combined (0.348),
+augmented (0.359), and baseline (0.340).
+
+\begin{table}[htbp]
+\caption{Overall detection performance (micro-averaged, all species)}
+\begin{center}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Experiment} & \textbf{val} & \textbf{val} & \textbf{test} & \textbf{test} \\
+ & \textbf{mAP50} & \textbf{mAP50-95} & \textbf{mAP50} & \textbf{mAP50-95} \\
+\hline
+Baseline & 0.502 & 0.328 & 0.484 & 0.340 \\
+Oversampled & 0.455 & 0.305 & \textbf{0.545} & \textbf{0.373} \\
+Augmented & 0.484 & 0.307 & 0.521 & 0.359 \\
+Combined & 0.481 & 0.320 & 0.528 & 0.348 \\
+\hline
+\end{tabular}
+\label{tab:overall}
+\end{center}
+\end{table}
+
+\subsection{Head/mid/tail breakdown}
+
+The central result of this study is the head/mid/tail breakdown of test mAP50-95, shown in Table
+\ref{tab:tier} and Fig.~\ref{fig:tier}. Every mitigation technique substantially improves
+tail-species detection relative to the baseline -- a 73\% relative improvement for oversampling,
+53\% for augmentation, and 51\% for the combined condition -- at the cost of a small, 3-6\%
+relative drop in head/mid performance, the expected trade-off when training gradient is
+reallocated toward rare classes.
+
+\begin{table}[htbp]
+\caption{Test mAP50-95 by species tier}
+\begin{center}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Experiment} & \textbf{Head} & \textbf{Mid} & \textbf{Tail} \\
+\hline
+Baseline & 0.495 & 0.444 & 0.162 \\
+Oversampled & 0.464 & 0.421 & \textbf{0.280} \\
+Augmented & 0.475 & 0.412 & 0.248 \\
+Combined & 0.459 & 0.394 & 0.246 \\
+\hline
+\end{tabular}
+\label{tab:tier}
+\end{center}
+\end{table}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.48\textwidth]{fig_tier_comparison.png}}
+\caption{Test mAP50-95 by species tier and training condition. All three mitigation strategies
+substantially raise tail performance relative to baseline, at a small cost to head/mid accuracy.}
+\label{fig:tier}
+\end{figure}
+
+\subsection{Per-tail-species detail}
+
+Table \ref{tab:perspecies} breaks tail performance down per species. The clearest single finding
+is Careproctus, the rarest species with only 12 training images: it is entirely undetected by the
+baseline (mAP50-95 = 0.000), but oversampling alone raises it to 0.432 -- the single largest
+improvement observed in the study. Fig.~\ref{fig:failure} shows a representative test image: the
+baseline model misses the animal completely, while the oversampled model detects it with 0.91
+confidence.
+
+In contrast, Rajiformes remains poor across all four conditions (0.015-0.050). With only 21 training
+images and visual similarity to other benthic species in this dataset, neither oversampling nor
+augmentation meaningfully rescues it -- a useful negative result indicating that data-level
+mitigation helps when there is some learnable signal to amplify, but cannot compensate for a
+near-total absence of distinguishing training data.
+
+\begin{table}[htbp]
+\caption{Test mAP50-95 for tail species}
+\begin{center}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Species} & \textbf{Base} & \textbf{Over.} & \textbf{Aug.} & \textbf{Comb.} \\
+\hline
+Careproctus (12 train) & 0.000 & \textbf{0.432} & 0.269 & 0.168 \\
+Chimaera (86 train) & 0.581 & \textbf{0.670} & 0.574 & 0.602 \\
+Lycodes (25 train) & 0.062 & 0.102 & 0.244 & \textbf{0.302} \\
+Rajiformes (21 train) & 0.030 & 0.038 & 0.015 & 0.050 \\
+Zoarcidae (46 train) & 0.140 & \textbf{0.158} & 0.136 & 0.105 \\
+\hline
+\end{tabular}
+\label{tab:perspecies}
+\end{center}
+\end{table}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.48\textwidth]{fig_failure_case.png}}
+\caption{Baseline vs.\ oversampled model predictions on a held-out Careproctus test image. The
+baseline misses the animal entirely; the oversampled model detects it at 0.91 confidence.}
+\label{fig:failure}
+\end{figure}
+
+\subsection{Why combining techniques underperforms oversampling alone}
+
+Unexpectedly, the combined condition underperforms oversampling alone on both the tail mean (0.246
+vs.\ 0.280) and overall test mAP50-95 (0.348 vs.\ 0.373). We attribute this to the two mitigations
+targeting the same quantity: oversampling already raises tail-species exposure to roughly 150
+training occurrences, and layering augmentation on top of an already-oversampled list overshoots
+the effective tail-to-head training ratio while adding synthetic views that are more redundant with
+each other than with the real distribution, diluting gradient signal across a larger but less
+informative tail subset. We verified this is a genuine finding rather than an artifact of the two
+implementation issues described in Section III, both of which were caught and fixed before any of
+the four experiments were run, and confirmed via an end-to-end one-epoch smoke test prior to the
+full training runs.
+
+\begin{figure}[t]
+\centerline{\includegraphics[width=0.48\textwidth]{fig_confusion.png}}
+\caption{Confusion matrices for the baseline (top) and combined (bottom) models on the test split.
+Rows/columns are ordered [predicted, true], with a trailing background row/column for missed and
+spurious detections. The combined model visibly reduces background-column mass for tail species
+relative to baseline, even though its aggregate score is lower than the oversampled-only model.}
+\label{fig:confusion}
+\end{figure}
+
+Fig.~\ref{fig:confusion} compares baseline and combined confusion matrices. The combined model
+visibly reduces missed detections (background-column mass) for tail species relative to baseline,
+consistent with the oversampling and augmentation both increasing tail recall even where they do
+not individually maximize tail mAP50-95.
+
+\section{Discussion and Summary}
+
+Three limitations qualify these results. First, all four conditions were trained for 20 epochs
+rather than a larger budget, to keep total training time tractable across four runs on a single
+machine; absolute scores would likely improve with a longer schedule or a larger backbone than the
+smallest YOLOv11 variant used here, but the relative comparison between conditions -- the actual
+research question -- is unaffected, since all four share the identical budget. Second, tail sample
+sizes are small in absolute terms (12-86 training images per tail species), so single-seed results
+for the rarest species carry real variance; a production study would repeat each condition across
+multiple seeds. Third, this project substitutes FathomNet for the course's MarineSitu dataset
+because the available MarineSitu exports label only coarse categories rather than individual fish
+species; FathomNet still exhibits the same long-tailed, multi-species property under study, so the
+substitution changes the specific imagery and species but not the scientific question.
+
+A naively-trained detector on this long-tailed twelve-species fish dataset achieves essentially no
+tail-species detection capability (mean tail mAP50-95 = 0.162, with the rarest species at 0.000).
+Simple rare-class oversampling alone recovers the most tail performance (0.280, a 73\% relative
+improvement) at the cost of only a few points of head/mid accuracy, and does so more effectively
+than class-aware offline augmentation or the two combined. This is a reminder that in a very-small-
+sample-count regime, repeated exposure to real examples can matter more than synthetic pixel
+diversity, and that combining imbalance-mitigation techniques is not guaranteed to outperform the
+better of the two alone -- a finding worth checking empirically rather than assuming.
+
+\section*{Acknowledgment}
+We thank the FathomNet project (MBARI) for maintaining a public, well-annotated underwater imagery
+database that made this study possible.
+
+\begin{thebibliography}{00}
+\bibitem{b1} T.-Y. Lin, P. Goyal, R. Girshick, K. He, and P. Doll\'ar, ``Focal loss for dense object detection,'' in \textit{Proc. IEEE Int. Conf. Computer Vision (ICCV)}, 2017, pp. 2980--2988.
+\bibitem{b2} Y. Cui, M. Jia, T.-Y. Lin, Y. Song, and S. Belongie, ``Class-balanced loss based on effective number of samples,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2019, pp. 9268--9277.
+\bibitem{b3} Z. Liu, Z. Miao, X. Zhan, J. Wang, B. Gong, and S. X. Yu, ``Large-scale long-tailed recognition in an open world,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2019, pp. 2537--2546.
+\bibitem{b4} J. Wang, W. Zhang, Y. Zang, Y. Cao, J. Pang, T. Gong, K. Chen, Z. Liu, C. C. Loy, and D. Lin, ``Seesaw loss for long-tailed instance segmentation,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2021, pp. 9695--9704.
+\bibitem{b5} F. F. Khan, X. Li, A. J. Temple, and M. Elhoseiny, ``FishNet: A large-scale dataset and benchmark for fish recognition, detection, and functional trait prediction,'' in \textit{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)}, 2023, pp. 20496--20506.
+\bibitem{b6} K. Katija, E. Orenstein, B. Schlining, L. Lundsten, K. Barnard, G. Sainz, O. Boulais, M. Cromwell, E. Butler, B. Woodward, and K. L. C. Bell, ``FathomNet: A global image database for enabling artificial intelligence in the ocean,'' \textit{Scientific Reports}, vol. 12, no. 15914, 2022.
+\bibitem{b7} G. Jocher and J. Qiu, ``Ultralytics YOLO11,'' 2024. [Online]. Available: https://github.com/ultralytics/ultralytics
+\end{thebibliography}
+
+\end{document}

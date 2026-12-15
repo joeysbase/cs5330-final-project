@@ -6,3 +6,7 @@ data/labels.cache
 __pycache__/
 *.pyc
 .DS_Store
+*.synctex.gz
+*.aux
+*.log
+*.out
