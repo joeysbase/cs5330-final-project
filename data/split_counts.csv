@@ -1,0 +1,14 @@
+category,tier,train,val,test
+Anoplopoma fimbria,head,459,110,88
+Sebastolobus,head,355,90,88
+Coryphaenoides,head,293,69,61
+Merluccius productus,mid,508,107,74
+Sebastes,mid,155,31,38
+Microstomus pacificus,mid,144,28,28
+Antimora microlepis,mid,107,23,23
+Chimaera,tail,86,18,17
+Zoarcidae,tail,46,10,10
+Lycodes,tail,25,5,5
+Rajiformes,tail,21,5,5
+Careproctus,tail,12,3,3
+IMAGES,,1226,263,263

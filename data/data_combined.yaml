@@ -1,0 +1,6 @@
+path: /Users/shizhongyi/myfiles/cs5330/final-project/data
+train: ../data/train_combined.txt
+val: val.txt
+test: test.txt
+nc: 12
+names: ['Anoplopoma fimbria', 'Antimora microlepis', 'Careproctus', 'Chimaera', 'Coryphaenoides', 'Lycodes', 'Merluccius productus', 'Microstomus pacificus', 'Rajiformes', 'Sebastes', 'Sebastolobus', 'Zoarcidae']

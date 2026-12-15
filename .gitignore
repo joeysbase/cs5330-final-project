@@ -1,0 +1,8 @@
+data_raw/
+Data_export.zip
+data/images/
+data/labels/
+data/labels.cache
+__pycache__/
+*.pyc
+.DS_Store

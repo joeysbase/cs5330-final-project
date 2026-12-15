@@ -1,0 +1,13 @@
+species,tier,val_AP50,val_AP50-95,val_recall,test_AP50,test_AP50-95,test_recall
+Anoplopoma fimbria,head,0.8414,0.5782,0.7978,0.8750,0.6116,0.8161
+Antimora microlepis,mid,0.5710,0.3919,0.5652,0.7899,0.6356,0.7300
+Careproctus,tail,0.0000,0.0000,0.0000,0.6634,0.4317,0.6667
+Chimaera,tail,0.7742,0.5414,0.6111,0.8407,0.6703,0.8824
+Coryphaenoides,head,0.7068,0.4998,0.6667,0.6429,0.4287,0.6441
+Lycodes,tail,0.1605,0.1344,0.2000,0.1672,0.1020,0.1258
+Merluccius productus,mid,0.4433,0.2274,0.3551,0.4346,0.2201,0.4459
+Microstomus pacificus,mid,0.5937,0.4036,0.5336,0.7034,0.5169,0.6429
+Rajiformes,tail,0.0090,0.0081,0.0000,0.1160,0.0380,0.2000
+Sebastes,mid,0.4902,0.3456,0.3645,0.4953,0.3104,0.4211
+Sebastolobus,head,0.6787,0.4115,0.6374,0.5953,0.3508,0.6180
+Zoarcidae,tail,0.1894,0.1152,0.1000,0.2145,0.1584,0.2000
