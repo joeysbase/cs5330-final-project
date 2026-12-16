@@ -1,4 +1,4 @@
-# Zhongyi Shi
+# Zhongyi Shi, Lihan Zhou
 # Final Project: after all four experiments have been trained, compares
 # them -- overall metrics, head-vs-tail aggregate mAP, a full per-species
 # table, and a head/mid/tail bar chart -- and writes everything to
@@ -113,27 +113,42 @@ def main():
     print(f"\nWrote overall_comparison.csv, tier_comparison.csv, per_species_all_experiments.csv to {ROOT / 'data'}")
     print(f"Wrote head_mid_tail_comparison.png to {FIG_DIR}")
 
-    # confusion matrices (test split): baseline vs. combined, side by side.
-    # Ultralytics' matrix is indexed [predicted, true] with shape (nc+1,
-    # nc+1): the trailing row/col is a "background" bucket for missed
-    # detections / false positives with no matching ground truth.
+    # confusion matrices (test split): baseline vs. best tail-mAP mitigation
+    # model, column-normalized (each true-class column sums to 1.0) so the
+    # diagonal and inter-species confusions are clearly visible instead of
+    # being washed out by raw background-column false-positive counts.
+    best_mitigation = max(
+        [r for r in tier_rows if r["experiment"] != "baseline"],
+        key=lambda r: r["test_tail_mAP50-95"],
+    )["experiment"]
     labels = names + ["background"]
-    fig, axes = plt.subplots(1, 2, figsize=(16, 7))
-    for ax, name in zip(axes, ["baseline", "combined"]):
-        cm = np.array(all_metrics[name]["test"]["confusion_matrix"])
-        im = ax.imshow(cm, cmap="Blues")
+    fig, axes = plt.subplots(2, 1, figsize=(8, 13))
+    for ax, name in zip(axes, ["baseline", best_mitigation]):
+        cm = np.array(all_metrics[name]["test"]["confusion_matrix"], dtype=float)
+        col_sums = cm.sum(axis=0, keepdims=True)
+        cm_norm = np.divide(cm, col_sums, out=np.zeros_like(cm), where=col_sums > 0)
+        im = ax.imshow(cm_norm, cmap="Blues", vmin=0.0, vmax=1.0)
+        for r in range(cm_norm.shape[0]):
+            for c in range(cm_norm.shape[1]):
+                val = cm_norm[r, c]
+                if val >= 0.01:
+                    ax.text(
+                        c, r, f"{val:.2f}",
+                        ha="center", va="center", fontsize=6,
+                        color="white" if val > 0.55 else "black",
+                    )
         ax.set_xticks(range(len(labels)))
         ax.set_xticklabels(labels, rotation=90, fontsize=7)
         ax.set_yticks(range(len(labels)))
         ax.set_yticklabels(labels, fontsize=7)
         ax.set_xlabel("true")
         ax.set_ylabel("predicted")
-        ax.set_title(f"{name} (test)")
+        ax.set_title(f"{name.capitalize()} (test, normalized)")
         fig.colorbar(im, ax=ax, fraction=0.046)
     fig.tight_layout()
-    fig.savefig(FIG_DIR / "confusion_matrices_baseline_vs_combined.png", dpi=150)
+    fig.savefig(FIG_DIR / "confusion_matrices_baseline_vs_best.png", dpi=150)
     plt.close(fig)
-    print(f"Wrote confusion_matrices_baseline_vs_combined.png to {FIG_DIR}")
+    print(f"Wrote confusion_matrices_baseline_vs_best.png (baseline vs. {best_mitigation}) to {FIG_DIR}")
     return
 
 

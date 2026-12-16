@@ -1,4 +1,4 @@
-# Zhongyi Shi
+# Zhongyi Shi, Lihan Zhou
 # Final Project - Exp 2: class-aware data augmentation. Generates several
 # genuinely transformed (not just repeated) synthetic variants of every
 # training image that contains a "tail"-tier species -- horizontal flip,
@@ -38,20 +38,26 @@ def read_labels(label_path):
     return boxes
 
 
-# rotates one normalized box's 4 corners about the image center by angle
-# degrees, and returns the new enclosing axis-aligned normalized box
-def rotate_box(cx, cy, w, h, angle_deg):
+# rotates one normalized box's 4 corners in pixel space about the image center
+# by angle_deg counter-clockwise (matching PIL.Image.rotate in y-down image
+# coordinates), and returns the new enclosing axis-aligned normalized box
+def rotate_box(cx, cy, w, h, angle_deg, img_w, img_h):
     theta = math.radians(angle_deg)
     cos_t, sin_t = math.cos(theta), math.sin(theta)
+    half_w, half_h = img_w / 2.0, img_h / 2.0
     corners = [
-        (cx - w / 2, cy - h / 2), (cx + w / 2, cy - h / 2),
-        (cx + w / 2, cy + h / 2), (cx - w / 2, cy + h / 2),
+        ((cx - w / 2) * img_w, (cy - h / 2) * img_h),
+        ((cx + w / 2) * img_w, (cy - h / 2) * img_h),
+        ((cx + w / 2) * img_w, (cy + h / 2) * img_h),
+        ((cx - w / 2) * img_w, (cy + h / 2) * img_h),
     ]
     rotated = []
-    for x, y in corners:
-        # rotate around (0.5, 0.5), the normalized image center
-        rx = (x - 0.5) * cos_t - (y - 0.5) * sin_t + 0.5
-        ry = (x - 0.5) * sin_t + (y - 0.5) * cos_t + 0.5
+    for px, py in corners:
+        dx = px - half_w
+        dy = py - half_h
+        # CCW rotation by +theta in y-down image coordinates
+        rx = (dx * cos_t + dy * sin_t + half_w) / img_w
+        ry = (-dx * sin_t + dy * cos_t + half_h) / img_h
         rotated.append((rx, ry))
     xs = [p[0] for p in rotated]
     ys = [p[1] for p in rotated]
@@ -67,6 +73,7 @@ def augment_once(image, boxes, rng):
     do_flip = rng.random() < 0.5
     brightness = rng.uniform(0.75, 1.3)
     contrast = rng.uniform(0.75, 1.3)
+    img_w, img_h = image.size
 
     img = image.rotate(angle, resample=Image.BILINEAR, expand=False, fillcolor=(0, 0, 0))
     img = ImageEnhance.Brightness(img).enhance(brightness)
@@ -74,7 +81,7 @@ def augment_once(image, boxes, rng):
 
     new_boxes = []
     for c, cx, cy, w, h in boxes:
-        ncx, ncy, nw, nh = rotate_box(cx, cy, w, h, angle)
+        ncx, ncy, nw, nh = rotate_box(cx, cy, w, h, angle, img_w, img_h)
         if do_flip:
             ncx = 1.0 - ncx
         if nw > 0.01 and nh > 0.01:

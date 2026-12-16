@@ -1,5 +1,5 @@
-path: /Users/shizhongyi/myfiles/cs5330/final-project/data
-train: ../data/train_augmented.txt
+path: /scratch/zhou.lihan/cs5330-final-project/data
+train: train_augmented.txt
 val: val.txt
 test: test.txt
 nc: 12

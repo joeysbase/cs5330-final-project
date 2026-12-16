@@ -1,4 +1,4 @@
-# Zhongyi Shi
+# Zhongyi Shi, Lihan Zhou
 # Final Project - Exp 1: rare-class oversampling. Builds a new training
 # image list where images containing a "tail"-tier species are repeated,
 # so the detector sees tail-species examples more often per epoch, without
@@ -6,6 +6,7 @@
 
 # import statements
 import argparse
+import math
 from collections import defaultdict
 from pathlib import Path
 
@@ -34,6 +35,7 @@ def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--in-list", default=str(DATA_DIR / "train.txt"))
     parser.add_argument("--out-list", default=str(DATA_DIR / "train_oversampled.txt"))
+    parser.add_argument("--target", type=int, default=TARGET_IMAGES_PER_TAIL_CLASS)
     args = parser.parse_args(argv[1:])
 
     names = sorted(SPECIES_TIERS.keys())
@@ -54,18 +56,25 @@ def main(argv):
                 tail_image_count[c] += 1
 
     repeat_needed = {
-        c: max(1, round(TARGET_IMAGES_PER_TAIL_CLASS / n)) for c, n in tail_image_count.items()
+        c: max(1, math.ceil(args.target / n)) for c, n in tail_image_count.items()
     }
-    print("Per-tail-category repeat factor (target", TARGET_IMAGES_PER_TAIL_CLASS, "images):")
+    print("Per-tail-category repeat factor (target >=", args.target, "entries):")
     for c, r in sorted(repeat_needed.items()):
-        print(f"  {id_to_name[c]:25s} natural={tail_image_count[c]:4d} repeat={r}x")
+        print(f"  {id_to_name[c]:25s} before={tail_image_count[c]:4d} repeat={r}x")
 
     out_lines = []
+    after_count = defaultdict(int)
     for path in image_paths:
         cats = image_cats[path]
         tail_cats_here = [c for c in cats if SPECIES_TIERS[id_to_name[c]] == "tail"]
         repeat = max((repeat_needed[c] for c in tail_cats_here), default=1)
         out_lines.extend([path] * repeat)
+        for c in tail_cats_here:
+            after_count[c] += repeat
+
+    print("\nPer-tail-category entry counts after oversampling:")
+    for c in sorted(after_count):
+        print(f"  {id_to_name[c]:25s} after={after_count[c]:4d}")
 
     Path(args.out_list).write_text("\n".join(out_lines) + "\n")
     print(f"\nWrote {len(out_lines)} training entries ({len(image_paths)} unique images) to {args.out_list}")

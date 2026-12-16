@@ -1,4 +1,4 @@
-# Zhongyi Shi
+# Zhongyi Shi, Lihan Zhou
 # Final Project: trains one experiment variant (baseline / oversampled /
 # augmented / combined) on the FathomNet long-tail fish dataset and reports
 # overall + per-species val/test metrics. Shares the device-selection and
@@ -74,7 +74,7 @@ def aligned_per_class(box_metric, nc):
 def evaluate_split(model, data_yaml, split, device, save_dir):
     metrics = model.val(
         data=str(data_yaml), split=split, device=device, verbose=False,
-        project=str(save_dir), name=f"eval_{split}",
+        project=str(save_dir), name=f"eval_{split}", exist_ok=True,
     )
     names = [metrics.names[i] for i in sorted(metrics.names.keys())]
     ap50, ap5095, recall, present = aligned_per_class(metrics.box, len(names))
@@ -125,6 +125,8 @@ def main(argv):
         batch=args.batch,
         project=str(Path(__file__).resolve().parent.parent / "runs"),
         name=args.name,
+        exist_ok=True,
+        seed=0,
         device=device,
     )
 

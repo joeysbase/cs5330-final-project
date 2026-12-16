@@ -1,4 +1,4 @@
-# Zhongyi Shi
+# Zhongyi Shi, Lihan Zhou
 # Final Project: downloads a deliberately long-tailed set of deep-sea fish
 # species from FathomNet (MBARI's public annotated underwater image database)
 # and writes a single COCO-format annotation file plus the downloaded images.
@@ -9,15 +9,15 @@
 
 # import statements
 import argparse
-import hashlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-import os
 import random
-import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 from fathomnet.api import images
+from PIL import Image
 
 # the species set, with a per-species download cap. Species whose true
 # image count is below the cap keep their natural (smaller) count, which is
@@ -55,15 +55,19 @@ def find_capped(concept, cap, seed):
 
 
 # downloads one image's bytes to images_dir if not already present, returns
-# the local file name (named by the image's sha256 to avoid collisions)
+# the local file name (named by the image's unique uuid to avoid collisions
+# when FathomNet records have missing/empty sha256 hashes)
 def download_image(image_dto, images_dir):
-    ext = Path(image_dto.url).suffix or ".png"
-    name = f"{image_dto.sha256}{ext}"
+    ext = Path(urlparse(image_dto.url).path).suffix or ".png"
+    name = f"{image_dto.uuid}{ext}"
     dest = images_dir / name
-    if not dest.exists():
+    if not dest.exists() or dest.stat().st_size == 0:
         resp = requests.get(image_dto.url, timeout=30)
         resp.raise_for_status()
         dest.write_bytes(resp.content)
+    # verify the downloaded file is a readable image
+    with Image.open(dest) as img:
+        img.verify()
     return name
 
 
@@ -109,18 +113,35 @@ def main(argv):
 
     print(f"\nTotal distinct images to download: {len(image_by_uuid)}")
 
+    # download in parallel for speed, then assemble COCO entries in
+    # deterministic uuid-insertion order
+    downloaded = {}
+    skipped = 0
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        future_to_uuid = {
+            pool.submit(download_image, im, IMAGES_DIR): uuid
+            for uuid, im in image_by_uuid.items()
+        }
+        done_count = 0
+        for fut in as_completed(future_to_uuid):
+            uuid = future_to_uuid[fut]
+            done_count += 1
+            try:
+                downloaded[uuid] = fut.result()
+            except Exception as e:
+                print(f"  skip {uuid}: {e}")
+                skipped += 1
+            if done_count % 200 == 0 or done_count == len(image_by_uuid):
+                print(f"  downloaded {done_count}/{len(image_by_uuid)}")
+
     coco_images = []
     coco_anns = []
     ann_id = 0
     img_id = 0
-    skipped = 0
-    for i, (uuid, im) in enumerate(image_by_uuid.items()):
-        try:
-            fname = download_image(im, IMAGES_DIR)
-        except Exception as e:
-            print(f"  skip {uuid}: {e}")
-            skipped += 1
+    for uuid, im in image_by_uuid.items():
+        if uuid not in downloaded:
             continue
+        fname = downloaded[uuid]
 
         boxes_kept = [b for b in (im.boundingBoxes or []) if b.concept.lower() in cat_id_ci]
         if not boxes_kept:
@@ -139,9 +160,6 @@ def main(argv):
             coco_anns.append(to_coco_ann(ann_id, img_id, cat_id_ci[b.concept.lower()], b))
             ann_id += 1
         img_id += 1
-
-        if (i + 1) % 100 == 0:
-            print(f"  downloaded {i + 1}/{len(image_by_uuid)}")
 
     coco = {"images": coco_images, "annotations": coco_anns, "categories": categories}
     with open(args.out, "w") as f:
