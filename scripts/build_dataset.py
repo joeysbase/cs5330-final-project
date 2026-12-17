@@ -1,4 +1,4 @@
-# Zhongyi Shi
+# Zhongyi Shi, Lihan Zhou
 # Final Project: converts the downloaded FathomNet COCO annotations into a
 # YOLO-format dataset with a stratified train/val/test split, and writes
 # per-category split counts for the report.
